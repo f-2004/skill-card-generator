@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>个人技能卡片生成器</title>
+
+  <!-- ========== CDN 依赖 ========== -->
+  <!-- React 18 -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- html2canvas -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+
+  <!-- Tailwind 自定义配置 -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans SC"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ========== 全局样式 ========== */
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Inter', 'Noto Sans SC', system-ui, sans-serif;
+      background: #0f172a;
+      min-height: 100vh;
+    }
+
+    /* ========== 背景装饰 ========== */
+    .bg-grid {
+      background-image:
+        linear-gradient(rgba(99, 102, 241, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(99, 102, 241, 0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+
+    /* ========== 卡片科技感装饰 ========== */
+    .card-glow {
+      position: relative;
+      overflow: hidden;
+    }
+    .card-glow::before {
+      content: '';
+      position: absolute;
+      top: -50%;
+      left: -50%;
+      width: 200%;
+      height: 200%;
+      background: conic-gradient(
+        from 0deg,
+        transparent 0%,
+        rgba(99, 102, 241, 0.1) 10%,
+        transparent 20%
+      );
+      animation: rotate 8s linear infinite;
+      pointer-events: none;
+    }
+    @keyframes rotate {
+      to { transform: rotate(360deg); }
+    }
+
+    /* ========== 头像渐变边框 ========== */
+    .avatar-ring {
+      background: conic-gradient(
+        from 0deg,
+        #6366f1, #8b5cf6, #a78bfa, #c084fc, #6366f1
+      );
+      padding: 3px;
+      border-radius: 50%;
+    }
+
+    /* ========== 技能标签渐变色预设 ========== */
+    .skill-tag-0 { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+    .skill-tag-1 { background: linear-gradient(135deg, #06b6d4, #3b82f6); }
+    .skill-tag-2 { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+    .skill-tag-3 { background: linear-gradient(135deg, #10b981, #06b6d4); }
+    .skill-tag-4 { background: linear-gradient(135deg, #ec4899, #8b5cf6); }
+    .skill-tag-5 { background: linear-gradient(135deg, #f97316, #f59e0b); }
+
+    /* ========== 输入框聚焦效果 ========== */
+    .input-glow:focus {
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.3);
+    }
+
+    /* ========== 下载按钮动效 ========== */
+    .btn-download {
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      transition: all 0.3s ease;
+    }
+    .btn-download:hover {
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 25px rgba(99, 102, 241, 0.4);
+    }
+    .btn-download:active {
+      transform: translateY(0);
+    }
+
+    /* ========== 卡片内装饰线条 ========== */
+    .deco-line {
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(99, 102, 241, 0.5), transparent);
+    }
+
+    /* ========== 滚动条美化 ========== */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  </style>
+</head>
+<body class="bg-grid">
+  <div id="root"></div>
+
+  <!-- ========== React 应用 ========== -->
+  <script type="text/babel">
+    const { useState, useRef, useCallback, useEffect } = React;
+
+    // =============================================
+    // 技能标签颜色映射
+    // =============================================
+    const SKILL_COLORS_COUNT = 6;
+
+    // =============================================
+    // 默认头像 SVG（首字母头像）
+    // =============================================
+    const DefaultAvatar = ({ name }) => {
+      const initial = name ? name.charAt(0).toUpperCase() : '?';
+      return (
+        <div className="w-full h-full rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-2xl font-bold select-none">
+          {initial}
+        </div>
+      );
+    };
+
+    // =============================================
+    // 技能卡片组件（核心预览区域）
+    // =============================================
+    const SkillCard = React.forwardRef(({ formData }, ref) => {
+      const { name, avatarUrl, skills, bio } = formData;
+
+      // 解析技能标签
+      const skillList = skills
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      return (
+        <div
+          ref={ref}
+          className="card-glow w-[380px] rounded-2xl p-[2px]"
+          style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6, #a78bfa, #6366f1)' }}
+        >
+          {/* 卡片主体 */}
+          <div
+            className="rounded-2xl p-8 relative overflow-hidden"
+            style={{ background: 'linear-gradient(160deg, #0f172a 0%, #1e293b 50%, #0f172a 100%)' }}
+          >
+            {/* 顶部装饰 */}
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500 opacity-60"></div>
+
+            {/* 背景装饰圆 */}
+            <div className="absolute -top-20 -right-20 w-40 h-40 rounded-full bg-indigo-500/5 blur-2xl"></div>
+            <div className="absolute -bottom-16 -left-16 w-32 h-32 rounded-full bg-purple-500/5 blur-2xl"></div>
+
+            {/* 头像区域 */}
+            <div className="flex justify-center mb-6 relative z-10">
+              <div className="avatar-ring">
+                <div className="w-24 h-24 rounded-full overflow-hidden bg-slate-800">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={name || '头像'}
+                      className="w-full h-full object-cover"
+                      crossOrigin="anonymous"
+                      onError={(e) => {
+                        e.target.style.display = 'none';
+                        e.target.nextSibling.style.display = 'flex';
+                      }}
+                    />
+                  ) : null}
+                  <div className={`w-full h-full ${avatarUrl ? 'hidden' : 'flex'}`}>
+                    <DefaultAvatar name={name} />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 姓名 */}
+            <div className="text-center mb-2 relative z-10">
+              <h2 className="text-2xl font-bold text-white tracking-wide">
+                {name || '你的名字'}
+              </h2>
+              <div className="deco-line mt-3 mx-auto w-3/4"></div>
+            </div>
+
+            {/* 技能标签 */}
+            <div className="flex flex-wrap justify-center gap-2 mt-5 mb-5 relative z-10 min-h-[36px]">
+              {skillList.length > 0 ? (
+                skillList.map((skill, index) => (
+                  <span
+                    key={index}
+                    className={`skill-tag-${index % SKILL_COLORS_COUNT} px-3 py-1.5 rounded-full text-xs font-medium text-white shadow-lg`}
+                  >
+                    {skill}
+                  </span>
+                ))
+              ) : (
+                <span className="text-slate-500 text-sm">添加你的技能标签...</span>
+              )}
+            </div>
+
+            {/* 个人简介 */}
+            <div className="relative z-10 mt-4">
+              <div className="deco-line mb-4 mx-auto w-1/2"></div>
+              <p className="text-slate-400 text-sm leading-relaxed text-center" style={{
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}>
+                {bio || '在这里写下你的个人简介...'}
+              </p>
+            </div>
+
+            {/* 底部装饰 */}
+            <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-500 opacity-40"></div>
+          </div>
+        </div>
+      );
+    });
+
+    // =============================================
+    // 表单面板组件
+    // =============================================
+    const FormPanel = ({ formData, setFormData }) => {
+      const handleChange = (field) => (e) => {
+        setFormData(prev => ({ ...prev, [field]: e.target.value }));
+      };
+
+      return (
+        <div className="w-full space-y-5">
+          <div className="mb-6">
+            <h1 className="text-2xl font-bold text-white mb-1">🃏 技能卡片生成器</h1>
+            <p className="text-slate-400 text-sm">填写信息，实时预览，一键下载</p>
+          </div>
+
+          {/* 姓名 */}
+          <div>
+            <label className="block text-sm font-medium text-slate-300 mb-1.5">
+              <span className="text-indigo-400 mr-1">●</span>姓名
+            </label>
+            <input
+              type="text"
+              value={formData.name}
+              onChange={handleChange('name')}
+              placeholder="输入你的姓名"
+              className="input-glow w-full px-4 py-2.5 bg-slate-800/60 border border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm outline-none transition-all duration-200 focus:border-indigo-500"
+            />
+          </div>
+
+          {/* 头像 URL */}
+          <div>
+            <label className="block text-sm font-medium text-slate-300 mb-1.5">
+              <span className="text-purple-400 mr-1">●</span>头像 URL
+            </label>
+            <input
+              type="url"
+              value={formData.avatarUrl}
+              onChange={handleChange('avatarUrl')}
+              placeholder="https://example.com/avatar.jpg"
+              className="input-glow w-full px-4 py-2.5 bg-slate-800/60 border border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm outline-none transition-all duration-200 focus:border-indigo-500"
+            />
+            <p className="text-slate-600 text-xs mt-1">留空则显示首字母头像</p>
+          </div>
+
+          {/* 技能标签 */}
+          <div>
+            <label className="block text-sm font-medium text-slate-300 mb-1.5">
+              <span className="text-cyan-400 mr-1">●</span>技能标签
+            </label>
+            <input
+              type="text"
+              value={formData.skills}
+              onChange={handleChange('skills')}
+              placeholder="Python, AI, 设计, React（逗号分隔）"
+              className="input-glow w-full px-4 py-2.5 bg-slate-800/60 border border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm outline-none transition-all duration-200 focus:border-indigo-500"
+            />
+          </div>
+
+          {/* 个人简介 */}
+          <div>
+            <label className="block text-sm font-medium text-slate-300 mb-1.5">
+              <span className="text-emerald-400 mr-1">●</span>个人简介
+            </label>
+            <textarea
+              value={formData.bio}
+              onChange={handleChange('bio')}
+              placeholder="用一段话介绍自己..."
+              rows={3}
+              className="input-glow w-full px-4 py-2.5 bg-slate-800/60 border border-slate-700 rounded-xl text-white placeholder-slate-500 text-sm outline-none transition-all duration-200 focus:border-indigo-500 resize-none"
+            />
+          </div>
+
+          {/* 提示信息 */}
+          <div className="bg-indigo-500/10 border border-indigo-500/20 rounded-xl p-3 text-xs text-slate-400">
+            💡 提示：右侧卡片会随输入内容实时更新，满意后点击下方按钮下载。
+          </div>
+        </div>
+      );
+    };
+
+    // =============================================
+    // 主应用组件
+    // =============================================
+    const App = () => {
+      // 表单状态
+      const [formData, setFormData] = useState({
+        name: '',
+        avatarUrl: '',
+        skills: '',
+        bio: '',
+      });
+
+      // 下载状态
+      const [downloading, setDownloading] = useState(false);
+
+      // 卡片 ref（用于 html2canvas 截图）
+      const cardRef = useRef(null);
+
+      // =============================================
+      // 下载卡片为 PNG
+      // =============================================
+      const handleDownload = useCallback(async () => {
+        const cardElement = cardRef.current;
+        if (!cardElement) return;
+
+        setDownloading(true);
+        try {
+          const canvas = await html2canvas(cardElement, {
+            scale: 2,                // 2倍分辨率，保证清晰度
+            useCORS: true,           // 允许跨域图片（头像URL）
+            backgroundColor: null,   // 透明背景（卡片自身有背景）
+            logging: false,
+            allowTaint: false,
+          });
+
+          // 创建下载链接并触发下载
+          const link = document.createElement('a');
+          link.download = `${formData.name || 'skill-card'}.png`;
+          link.href = canvas.toDataURL('image/png');
+          link.click();
+        } catch (err) {
+          console.error('下载失败:', err);
+          alert('下载失败，请重试。如果使用了跨域头像链接，请确保图片支持跨域访问。');
+        } finally {
+          setDownloading(false);
+        }
+      }, [formData.name]);
+
+      return (
+        <div className="min-h-screen bg-grid">
+          {/* 顶部导航栏 */}
+          <header className="border-b border-slate-800/50 backdrop-blur-sm bg-slate-900/50 sticky top-0 z-50">
+            <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-sm font-bold">
+                  S
+                </div>
+                <span className="text-white font-semibold text-lg hidden sm:inline">SkillCard</span>
+              </div>
+              <a
+                href="https://github.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-400 hover:text-white text-sm transition-colors"
+              >
+                GitHub
+              </a>
+            </div>
+          </header>
+
+          {/* 主内容区域 */}
+          <main className="max-w-6xl mx-auto px-4 py-8">
+            <div className="flex flex-col md:flex-row gap-8 items-start">
+              {/* ====== 左侧：表单面板 ====== */}
+              <div className="w-full md:w-1/2 md:sticky md:top-24">
+                <div className="bg-slate-900/50 backdrop-blur-sm border border-slate-800/50 rounded-2xl p-6">
+                  <FormPanel formData={formData} setFormData={setFormData} />
+
+                  {/* 下载按钮 */}
+                  <button
+                    onClick={handleDownload}
+                    disabled={downloading}
+                    className="btn-download w-full mt-6 py-3 rounded-xl text-white font-semibold text-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none flex items-center justify-center gap-2"
+                  >
+                    {downloading ? (
+                      <>
+                        <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                        </svg>
+                        生成中...
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        下载卡片 PNG
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* ====== 右侧：预览面板 ====== */}
+              <div className="w-full md:w-1/2 flex flex-col items-center">
+                <h3 className="text-slate-400 text-sm font-medium mb-4 self-start">
+                  📱 实时预览
+                </h3>
+                <div className="flex justify-center w-full">
+                  <SkillCard ref={cardRef} formData={formData} />
+                </div>
+                <p className="text-slate-600 text-xs mt-4 text-center">
+                  卡片尺寸 380×auto · 导出为 2x 高清 PNG
+                </p>
+              </div>
+            </div>
+          </main>
+
+          {/* 底部 */}
+          <footer className="border-t border-slate-800/50 mt-12">
+            <div className="max-w-6xl mx-auto px-4 py-6 text-center text-slate-600 text-xs">
+              SkillCard Generator · Built with React + Tailwind CSS + html2canvas
+            </div>
+          </footer>
+        </div>
+      );
+    };
+
+    // =============================================
+    // 挂载应用
+    // =============================================
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
